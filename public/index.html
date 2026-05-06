@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VideoShare - Random Video Feed</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .video-container { scroll-snap-type: y mandatory; overflow-y: scroll; height: calc(100vh - 64px); display: flex; flex-direction: column; align-items: center; }
+    .video-card { scroll-snap-align: start; min-height: calc(100vh - 64px); display: flex; align-items: center; justify-content: center; width: 100%; }
+    .phone-frame { position: relative; width: 360px; height: 640px; background: #000; border-radius: 24px; overflow: hidden; border: 3px solid #333; box-shadow: 0 0 30px rgba(0,0,0,0.5); }
+    .phone-frame video { width: 100%; height: 100%; object-fit: cover; }
+    .video-overlay { position: absolute; inset: 0; z-index: 2; }
+    .video-info { position: absolute; bottom: 60px; left: 12px; right: 60px; z-index: 3; }
+    .action-buttons { position: absolute; bottom: 60px; right: 8px; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 20px; }
+    .action-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; transition: color 0.2s; }
+    .action-btn:hover { transform: scale(1.1); }
+    .seek-bar-container { position: absolute; bottom: 0; left: 0; right: 0; z-index: 4; padding: 0; }
+    .seek-bar { width: 100%; height: 4px; -webkit-appearance: none; appearance: none; background: linear-gradient(to right, #a855f7 0%, #a855f7 var(--progress, 0%), rgba(255,255,255,0.2) var(--progress, 0%), rgba(255,255,255,0.2) 100%); cursor: pointer; outline: none; border-radius: 0; }
+    .seek-bar::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #a855f7; cursor: pointer; margin-top: -4px; }
+    .seek-bar::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #a855f7; cursor: pointer; border: none; }
+    .play-pause-icon { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 60px; opacity: 0; transition: opacity 0.2s; pointer-events: none; z-index: 5; text-shadow: 0 0 10px rgba(0,0,0,0.5); }
+    .play-pause-icon.show { opacity: 1; }
+    .like-animation { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(0); font-size: 100px; pointer-events: none; z-index: 6; opacity: 0; }
+    .like-animation.show { animation: likePop 0.6s ease-out forwards; }
+    @keyframes likePop { 0% { transform: translate(-50%, -50%) scale(0); opacity: 1; } 50% { transform: translate(-50%, -50%) scale(1.2); opacity: 1; } 100% { transform: translate(-50%, -50%) scale(1); opacity: 0; } }
+    .comment-section { max-height: 50vh; overflow-y: auto; }
+    .avatar-circle { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 14px; color: white; }
+    .avatar-sm { width: 24px; height: 24px; font-size: 11px; }
+    .action-btn.disabled { color: #4b5563; cursor: not-allowed; pointer-events: none; }
+  </style>
+</head>
+<body class="bg-gray-900 text-white">
+  <nav class="fixed top-0 left-0 right-0 z-50 bg-gray-900/90 backdrop-blur border-b border-gray-800">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex justify-between items-center">
+      <div class="flex gap-4 items-center">
+        <h1 class="text-2xl font-bold text-purple-500 cursor-pointer" onclick="showFeed()">VideoShare</h1>
+        <button onclick="showMyVideos()" id="myVideosNav" class="hidden text-gray-400 hover:text-white transition">My Videos</button>
+      </div>
+      <div class="flex gap-3 items-center">
+        <button onclick="showUpload()" id="uploadNav" class="hidden bg-purple-600 hover:bg-purple-700 px-4 py-2 rounded-lg transition">Upload</button>
+        <div id="userSection" class="hidden flex gap-3 items-center">
+          <div id="userAvatar" class="avatar-circle"></div>
+          <span id="userName" class="text-sm"></span>
+          <button onclick="logout()" class="text-gray-400 hover:text-white text-sm">Logout</button>
+        </div>
+        <button id="loginBtn" onclick="openAuthModal()" class="bg-purple-600 hover:bg-purple-700 px-4 py-2 rounded-lg transition">Login / Sign Up</button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="pt-16">
+    <div id="feedPage" class="video-container"></div>
+
+    <div id="uploadPage" class="hidden max-w-lg mx-auto p-6">
+      <h2 class="text-2xl font-bold mb-6">Upload Video</h2>
+      <form id="uploadForm" class="space-y-4">
+        <input type="text" id="videoTitle" placeholder="Title" required class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 focus:outline-none focus:border-purple-500" />
+        <textarea id="videoDesc" placeholder="Description (optional)" rows="3" class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 focus:outline-none focus:border-purple-500"></textarea>
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" id="commentsEnabled" checked class="w-4 h-4" />
+          <span>Allow comments</span>
+        </label>
+        <div class="border-2 border-dashed border-gray-700 rounded-lg p-8 text-center hover:border-purple-500 transition cursor-pointer" onclick="document.getElementById('videoFile').click()">
+          <input type="file" id="videoFile" accept="video/*" required class="hidden" />
+          <p id="fileLabel" class="text-gray-400">Click to select video</p>
+        </div>
+        <button type="submit" id="uploadBtn" class="w-full bg-purple-600 hover:bg-purple-700 px-6 py-3 rounded-lg font-semibold transition">Upload</button>
+        <div id="uploadProgress" class="hidden">
+          <div class="w-full bg-gray-700 rounded-full h-2.5">
+            <div id="progressBar" class="bg-purple-600 h-2.5 rounded-full transition-all" style="width: 0%"></div>
+          </div>
+          <p id="progressText" class="text-sm text-gray-400 mt-1 text-center">0%</p>
+        </div>
+      </form>
+    </div>
+
+    <div id="myVideosPage" class="hidden max-w-4xl mx-auto p-6">
+      <h2 class="text-2xl font-bold mb-6">My Videos</h2>
+      <div id="myVideosList" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    </div>
+  </main>
+
+  <div id="authModal" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+    <div class="bg-gray-900 border border-gray-700 rounded-xl w-full max-w-md p-6">
+      <div class="flex justify-between items-center mb-6">
+        <h2 id="authTitle" class="text-xl font-bold">Login</h2>
+        <button onclick="closeAuthModal()" class="text-gray-400 hover:text-white text-2xl">&times;</button>
+      </div>
+      <div class="flex gap-4 mb-6">
+        <button id="tabLogin" onclick="switchAuthTab('login')" class="flex-1 py-2 rounded-lg bg-purple-600 text-center transition">Login</button>
+        <button id="tabRegister" onclick="switchAuthTab('register')" class="flex-1 py-2 rounded-lg bg-gray-700 text-center transition">Sign Up</button>
+      </div>
+      <div id="authError" class="hidden bg-red-900/50 border border-red-500 text-red-300 px-4 py-2 rounded-lg mb-4 text-sm"></div>
+      <form id="loginForm" class="space-y-4">
+        <input type="text" id="loginUsername" placeholder="Username or Email" required class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 focus:outline-none focus:border-purple-500" />
+        <input type="password" id="loginPassword" placeholder="Password" required class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 focus:outline-none focus:border-purple-500" />
+        <button type="submit" class="w-full bg-purple-600 hover:bg-purple-700 px-6 py-3 rounded-lg font-semibold transition">Login</button>
+      </form>
+      <form id="registerForm" class="hidden space-y-4">
+        <input type="text" id="regUsername" placeholder="Username" required class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 focus:outline-none focus:border-purple-500" />
+        <input type="email" id="regEmail" placeholder="Email" required class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 focus:outline-none focus:border-purple-500" />
+        <input type="text" id="regDisplayName" placeholder="Display Name (optional)" class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 focus:outline-none focus:border-purple-500" />
+        <input type="password" id="regPassword" placeholder="Password" required minlength="6" class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 focus:outline-none focus:border-purple-500" />
+        <input type="password" id="regConfirmPassword" placeholder="Confirm Password" required minlength="6" class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 focus:outline-none focus:border-purple-500" />
+        <button type="submit" class="w-full bg-purple-600 hover:bg-purple-700 px-6 py-3 rounded-lg font-semibold transition">Sign Up</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="commentModal" class="hidden fixed inset-0 z-50 bg-black/80 flex items-end justify-center">
+    <div class="bg-gray-900 w-full max-w-2xl rounded-t-2xl max-h-[80vh] flex flex-col">
+      <div class="flex justify-between items-center p-4 border-b border-gray-800">
+        <h3 class="text-lg font-semibold">Comments</h3>
+        <button onclick="closeComments()" class="text-gray-400 hover:text-white text-2xl">&times;</button>
+      </div>
+      <div id="commentsList" class="comment-section flex-1 p-4 space-y-4"></div>
+      <div id="commentInput" class="p-4 border-t border-gray-800 flex gap-2 hidden">
+        <input type="text" id="newComment" placeholder="Add a comment..." class="flex-1 bg-gray-800 border border-gray-700 rounded-lg px-4 py-2 focus:outline-none focus:border-purple-500" />
+        <button onclick="postComment()" class="bg-purple-600 hover:bg-purple-700 px-4 py-2 rounded-lg">Post</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentUser = null;
+    let currentVideoId = null;
+    let videos = [];
+
+    async function checkAuth() {
+      try {
+        const res = await fetch('/api/auth/me');
+        currentUser = await res.json();
+        updateUI();
+        loadVideos();
+      } catch (err) {
+        loadVideos();
+      }
+    }
+
+    function updateUI() {
+      const userSection = document.getElementById('userSection');
+      const loginBtn = document.getElementById('loginBtn');
+      const uploadNav = document.getElementById('uploadNav');
+      const myVideosNav = document.getElementById('myVideosNav');
+      if (currentUser) {
+        userSection.classList.remove('hidden');
+        loginBtn.classList.add('hidden');
+        uploadNav.classList.remove('hidden');
+        myVideosNav.classList.remove('hidden');
+        const avatar = document.getElementById('userAvatar');
+        avatar.className = `avatar-circle ${currentUser.avatar_color}`;
+        avatar.textContent = currentUser.display_name.charAt(0).toUpperCase();
+        document.getElementById('userName').textContent = currentUser.display_name;
+      } else {
+        userSection.classList.add('hidden');
+        loginBtn.classList.remove('hidden');
+        uploadNav.classList.add('hidden');
+        myVideosNav.classList.add('hidden');
+      }
+    }
+
+    function openAuthModal() {
+      document.getElementById('authModal').classList.remove('hidden');
+      document.getElementById('authError').classList.add('hidden');
+    }
+
+    function closeAuthModal() {
+      document.getElementById('authModal').classList.add('hidden');
+      document.getElementById('authError').classList.add('hidden');
+    }
+
+    function switchAuthTab(tab) {
+      const loginForm = document.getElementById('loginForm');
+      const registerForm = document.getElementById('registerForm');
+      const tabLogin = document.getElementById('tabLogin');
+      const tabRegister = document.getElementById('tabRegister');
+      document.getElementById('authTitle').textContent = tab === 'login' ? 'Login' : 'Sign Up';
+      document.getElementById('authError').classList.add('hidden');
+      if (tab === 'login') {
+        loginForm.classList.remove('hidden');
+        registerForm.classList.add('hidden');
+        tabLogin.className = 'flex-1 py-2 rounded-lg bg-purple-600 text-center transition';
+        tabRegister.className = 'flex-1 py-2 rounded-lg bg-gray-700 text-center transition';
+      } else {
+        loginForm.classList.add('hidden');
+        registerForm.classList.remove('hidden');
+        tabLogin.className = 'flex-1 py-2 rounded-lg bg-gray-700 text-center transition';
+        tabRegister.className = 'flex-1 py-2 rounded-lg bg-purple-600 text-center transition';
+      }
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errorDiv = document.getElementById('authError');
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('loginUsername').value,
+            password: document.getElementById('loginPassword').value
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        currentUser = data.user;
+        updateUI();
+        closeAuthModal();
+        loadVideos();
+      } catch (err) {
+        errorDiv.textContent = err.message;
+        errorDiv.classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('registerForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errorDiv = document.getElementById('authError');
+      const password = document.getElementById('regPassword').value;
+      const confirmPassword = document.getElementById('regConfirmPassword').value;
+      if (password !== confirmPassword) {
+        errorDiv.textContent = 'Passwords do not match';
+        errorDiv.classList.remove('hidden');
+        return;
+      }
+      try {
+        const res = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('regUsername').value,
+            email: document.getElementById('regEmail').value,
+            displayName: document.getElementById('regDisplayName').value || document.getElementById('regUsername').value,
+            password: password
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        currentUser = data.user;
+        updateUI();
+        closeAuthModal();
+        loadVideos();
+      } catch (err) {
+        errorDiv.textContent = err.message;
+        errorDiv.classList.remove('hidden');
+      }
+    });
+
+    async function logout() {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      currentUser = null;
+      updateUI();
+      showFeed();
+    }
+
+    function showFeed() {
+      document.getElementById('feedPage').classList.remove('hidden');
+      document.getElementById('uploadPage').classList.add('hidden');
+      document.getElementById('myVideosPage').classList.add('hidden');
+      loadVideos();
+    }
+
+    function showUpload() {
+      if (!currentUser) return openAuthModal();
+      document.getElementById('feedPage').classList.add('hidden');
+      document.getElementById('uploadPage').classList.remove('hidden');
+      document.getElementById('myVideosPage').classList.add('hidden');
+    }
+
+    function showMyVideos() {
+      if (!currentUser) return openAuthModal();
+      document.getElementById('feedPage').classList.add('hidden');
+      document.getElementById('uploadPage').classList.add('hidden');
+      document.getElementById('myVideosPage').classList.remove('hidden');
+      loadMyVideos();
+    }
+
+    async function loadVideos() {
+      try {
+        const res = await fetch('/api/videos/random');
+        videos = await res.json();
+        renderFeed();
+      } catch (err) {
+        console.error('Failed to load videos:', err);
+      }
+    }
+
+    function getAvatarHTML(color, name, size = '') {
+      const initial = name ? name.charAt(0).toUpperCase() : '?';
+      return `<div class="avatar-circle ${size || ''} ${color}">${initial}</div>`;
+    }
+
+    function renderFeed() {
+      const container = document.getElementById('feedPage');
+      if (videos.length === 0) {
+        container.innerHTML = '<div class="flex items-center justify-center h-full text-gray-500"><p>No videos yet. Upload one!</p></div>';
+        return;
+      }
+      container.innerHTML = videos.map(v => {
+        const videoSrc = '/' + v.file_path.replace(/\\/g, '/');
+        const likedClass = v.user_liked ? 'text-purple-500' : '';
+        const likedFill = v.user_liked ? 'currentColor' : 'none';
+        const commentsClass = v.comments_enabled ? '' : 'disabled';
+        return `
+        <div class="video-card border-b border-gray-800">
+          <div class="phone-frame">
+            <video src="${videoSrc}" preload="metadata" data-id="${v.id}" class="bg-black"></video>
+            <div class="video-overlay" data-video-id="${v.id}"></div>
+            <div class="play-pause-icon" id="pp-${v.id}"></div>
+            <div class="like-animation" id="like-anim-${v.id}">\u2764</div>
+            <div class="video-info">
+              <h3 class="font-semibold text-base drop-shadow-lg">${v.title}</h3>
+              <div class="flex items-center gap-2 mt-1">
+                ${getAvatarHTML(v.author_avatar, v.author_name, 'avatar-sm')}
+                <span class="text-gray-200 text-sm drop-shadow">${v.author_name}</span>
+              </div>
+            </div>
+            <div class="action-buttons">
+              <div class="action-btn ${likedClass}" onclick="likeVideo('${v.id}', this)">
+                <svg class="w-9 h-9" fill="${likedFill}" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>
+                <span class="text-xs like-count drop-shadow">${v.like_count}</span>
+              </div>
+              <div class="action-btn ${commentsClass}" onclick="${v.comments_enabled ? `openComments('${v.id}')` : ''}">
+                <svg class="w-9 h-9" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+                <span class="text-xs drop-shadow">${v.comment_count}</span>
+              </div>
+            </div>
+            <div class="seek-bar-container">
+              <input type="range" class="seek-bar" value="0" min="0" max="100" step="0.1" data-video-id="${v.id}" />
+            </div>
+          </div>
+        </div>
+        `;
+      }).join('');
+      initVideoControls();
+    }
+
+    async function likeVideo(videoId, btn) {
+      if (!currentUser) return openAuthModal();
+      try {
+        const res = await fetch(`/api/videos/${videoId}/like`, { method: 'POST' });
+        const data = await res.json();
+        const countEl = btn.querySelector('.like-count');
+        const svg = btn.querySelector('svg');
+        countEl.textContent = parseInt(countEl.textContent) + (data.liked ? 1 : -1);
+        if (data.liked) {
+          btn.classList.add('text-purple-500');
+          svg.setAttribute('fill', 'currentColor');
+        } else {
+          btn.classList.remove('text-purple-500');
+          svg.setAttribute('fill', 'none');
+        }
+      } catch (err) {
+        console.error('Like failed:', err);
+      }
+    }
+
+    function showPlayPauseIcon(videoId, isPlaying) {
+      const icon = document.getElementById(`pp-${videoId}`);
+      icon.textContent = isPlaying ? '\u25B6' : '\u23F8';
+      icon.classList.add('show');
+      setTimeout(() => icon.classList.remove('show'), 400);
+    }
+
+    function showLikeAnimation(videoId) {
+      const anim = document.getElementById(`like-anim-${videoId}`);
+      anim.classList.remove('show');
+      void anim.offsetWidth;
+      anim.classList.add('show');
+      setTimeout(() => anim.classList.remove('show'), 600);
+    }
+
+    function initVideoControls() {
+      const videoElements = document.querySelectorAll('.phone-frame video');
+      const overlays = document.querySelectorAll('.video-overlay');
+      const seekBars = document.querySelectorAll('.seek-bar');
+
+      videoElements.forEach(video => {
+        const videoId = video.dataset.id;
+
+        video.addEventListener('loadedmetadata', () => {
+          const seekBar = document.querySelector(`.seek-bar[data-video-id="${videoId}"]`);
+          if (seekBar) seekBar.max = video.duration;
+        });
+
+        video.addEventListener('timeupdate', () => {
+          const seekBar = document.querySelector(`.seek-bar[data-video-id="${videoId}"]`);
+          if (seekBar && !seekBar.matches(':active')) {
+            seekBar.value = video.currentTime;
+            const progress = (video.currentTime / video.duration) * 100;
+            seekBar.style.setProperty('--progress', progress + '%');
+          }
+        });
+
+        video.addEventListener('ended', () => {
+          video.currentTime = 0;
+          video.pause();
+        });
+      });
+
+      overlays.forEach(overlay => {
+        let clickTimer = null;
+        const videoId = overlay.dataset.videoId;
+        const video = overlay.parentElement.querySelector('video');
+
+        overlay.addEventListener('click', (e) => {
+          if (clickTimer) {
+            clearTimeout(clickTimer);
+            clickTimer = null;
+            if (!currentUser) { openAuthModal(); return; }
+            showLikeAnimation(videoId);
+            const btn = overlay.parentElement.querySelector('.action-btn');
+            likeVideo(videoId, btn);
+          } else {
+            clickTimer = setTimeout(() => {
+              clickTimer = null;
+              if (video.paused) {
+                video.play().catch(() => {});
+                showPlayPauseIcon(videoId, true);
+              } else {
+                video.pause();
+                showPlayPauseIcon(videoId, false);
+              }
+            }, 250);
+          }
+        });
+      });
+
+      seekBars.forEach(seekBar => {
+        const videoId = seekBar.dataset.videoId;
+        const video = document.querySelector(`video[data-id="${videoId}"]`);
+
+        seekBar.addEventListener('input', () => {
+          video.currentTime = seekBar.value;
+          const progress = (seekBar.value / video.duration) * 100;
+          seekBar.style.setProperty('--progress', progress + '%');
+        });
+
+        seekBar.addEventListener('mousedown', () => video.pause());
+        seekBar.addEventListener('mouseup', () => video.play().catch(() => {}));
+        seekBar.addEventListener('touchstart', () => video.pause());
+        seekBar.addEventListener('touchend', () => video.play().catch(() => {}));
+      });
+
+      const container = document.getElementById('feedPage');
+      const observer = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+          const video = entry.target.querySelector('video');
+          if (entry.isIntersecting && entry.intersectionRatio > 0.6) {
+            video.play().catch(() => {});
+          } else {
+            video.pause();
+            video.currentTime = 0;
+          }
+        });
+      }, { threshold: 0.6 });
+
+      document.querySelectorAll('.phone-frame').forEach(frame => observer.observe(frame));
+    }
+
+    async function openComments(videoId) {
+      const video = videos.find(v => v.id === videoId);
+      if (!video.comments_enabled) {
+        alert('Comments are disabled for this video');
+        return;
+      }
+      currentVideoId = videoId;
+      document.getElementById('commentModal').classList.remove('hidden');
+      document.getElementById('commentInput').classList.toggle('hidden', !currentUser);
+      await loadComments();
+    }
+
+    function closeComments() {
+      document.getElementById('commentModal').classList.add('hidden');
+      currentVideoId = null;
+    }
+
+    async function loadComments() {
+      try {
+        const res = await fetch(`/api/videos/${currentVideoId}/comments`);
+        const comments = await res.json();
+        const container = document.getElementById('commentsList');
+        if (comments.length === 0) {
+          container.innerHTML = '<p class="text-gray-500 text-center py-8">No comments yet. Be the first!</p>';
+          return;
+        }
+        container.innerHTML = comments.map(c => `
+          <div class="bg-gray-800 rounded-lg p-3">
+            <div class="flex items-center gap-2 mb-2">
+              ${getAvatarHTML(c.author_avatar, c.author_name, 'avatar-sm')}
+              <span class="text-sm font-semibold">${c.author_name}</span>
+              <span class="text-xs text-gray-500">${new Date(c.created_at).toLocaleDateString()}</span>
+            </div>
+            <p class="text-sm">${c.content}</p>
+            ${c.reply_count > 0 ? `<button onclick="showReplies('${c.id}', this)" class="text-purple-400 text-sm mt-2 hover:text-purple-300">${c.reply_count} replies</button>` : ''}
+            <div id="replies-${c.id}" class="hidden mt-3 space-y-2 pl-4 border-l-2 border-gray-700"></div>
+            ${currentUser ? `<div class="flex gap-2 mt-2"><input type="text" placeholder="Reply..." class="flex-1 bg-gray-700 rounded px-3 py-1 text-sm" id="reply-${c.id}" /><button onclick="postReply('${c.id}')" class="text-purple-400 text-sm hover:text-purple-300">Reply</button></div>` : ''}
+          </div>
+        `).join('');
+      } catch (err) {
+        console.error('Failed to load comments:', err);
+      }
+    }
+
+    async function showReplies(commentId, btn) {
+      const container = document.getElementById(`replies-${commentId}`);
+      if (!container.classList.contains('hidden')) {
+        container.classList.add('hidden');
+        return;
+      }
+      container.classList.remove('hidden');
+      container.innerHTML = '<p class="text-gray-500 text-xs">Loading...</p>';
+      try {
+        const res = await fetch(`/api/comments/${commentId}/replies`);
+        const replies = await res.json();
+        container.innerHTML = replies.map(r => `
+          <div class="flex gap-2 items-start py-1">
+            ${getAvatarHTML(r.author_avatar, r.author_name, 'avatar-sm')}
+            <div>
+              <span class="text-xs font-semibold">${r.author_name}</span>
+              <p class="text-sm">${r.content}</p>
+            </div>
+          </div>
+        `).join('') || '<p class="text-gray-500 text-xs">No replies yet</p>';
+      } catch (err) {
+        container.innerHTML = '<p class="text-red-400 text-xs">Failed to load replies</p>';
+      }
+    }
+
+    async function postComment() {
+      if (!currentUser) return openAuthModal();
+      const input = document.getElementById('newComment');
+      if (!input.value.trim()) return;
+      try {
+        const res = await fetch(`/api/videos/${currentVideoId}/comments`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: input.value })
+        });
+        if (!res.ok) {
+          const data = await res.json();
+          alert(data.error || 'Failed to post comment');
+          return;
+        }
+        input.value = '';
+        await loadComments();
+      } catch (err) {
+        console.error('Failed to post comment:', err);
+      }
+    }
+
+    async function postReply(commentId) {
+      const input = document.getElementById(`reply-${commentId}`);
+      if (!input.value.trim()) return;
+      try {
+        const res = await fetch(`/api/comments/${commentId}/replies`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: input.value })
+        });
+        if (res.ok) {
+          await loadComments();
+        }
+      } catch (err) {
+        console.error('Failed to post reply:', err);
+      }
+    }
+
+    async function toggleComments(videoId) {
+      try {
+        const res = await fetch(`/api/videos/${videoId}/toggle-comments`, { method: 'POST' });
+        const data = await res.json();
+        loadMyVideos();
+      } catch (err) {
+        console.error('Toggle comments failed:', err);
+      }
+    }
+
+    async function loadMyVideos() {
+      try {
+        const res = await fetch('/api/videos/user');
+        const myVideos = await res.json();
+        const container = document.getElementById('myVideosList');
+        container.innerHTML = myVideos.map(v => {
+        const videoSrc = '/' + v.file_path.replace(/\\/g, '/');
+          return `
+          <div class="bg-gray-800 rounded-lg p-4">
+            <video src="${videoSrc}" class="w-full rounded-lg mb-3 max-h-48 bg-black" controls></video>
+            <h3 class="font-semibold">${v.title}</h3>
+            <div class="flex justify-between items-center mt-2">
+              <span class="text-gray-400 text-sm">${v.views} views</span>
+              <button onclick="toggleComments('${v.id}')" class="text-purple-400 text-sm hover:text-purple-300">${v.comments_enabled ? 'Disable Comments' : 'Enable Comments'}</button>
+            </div>
+          </div>
+          `;
+        }).join('') || '<p class="text-gray-500 col-span-2 text-center py-8">No videos uploaded yet</p>';
+      } catch (err) {
+        console.error('Failed to load my videos:', err);
+      }
+    }
+
+    document.getElementById('videoFile').addEventListener('change', (e) => {
+      document.getElementById('fileLabel').textContent = e.target.files[0]?.name || 'Click to select video';
+    });
+
+    document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!currentUser) return openAuthModal();
+      const formData = new FormData();
+      formData.append('video', document.getElementById('videoFile').files[0]);
+      formData.append('title', document.getElementById('videoTitle').value);
+      formData.append('description', document.getElementById('videoDesc').value);
+      formData.append('commentsEnabled', document.getElementById('commentsEnabled').checked);
+
+      const uploadBtn = document.getElementById('uploadBtn');
+      const uploadProgress = document.getElementById('uploadProgress');
+      const progressBar = document.getElementById('progressBar');
+      const progressText = document.getElementById('progressText');
+
+      uploadBtn.disabled = true;
+      uploadBtn.textContent = 'Uploading...';
+      uploadProgress.classList.remove('hidden');
+      progressBar.style.width = '0%';
+      progressText.textContent = '0%';
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/videos');
+
+      xhr.upload.addEventListener('progress', (e) => {
+        if (e.lengthComputable) {
+          const percent = Math.round((e.loaded / e.total) * 100);
+          progressBar.style.width = percent + '%';
+          progressText.textContent = percent + '%';
+        }
+      });
+
+      xhr.addEventListener('load', () => {
+        const data = JSON.parse(xhr.responseText);
+        if (xhr.status === 200 && data.success) {
+          progressBar.style.width = '100%';
+          progressText.textContent = 'Uploaded!';
+          progressBar.classList.remove('bg-purple-600');
+          progressBar.classList.add('bg-green-600');
+          setTimeout(() => {
+            document.getElementById('uploadForm').reset();
+            document.getElementById('fileLabel').textContent = 'Click to select video';
+            uploadProgress.classList.add('hidden');
+            uploadBtn.disabled = false;
+            uploadBtn.textContent = 'Upload';
+            progressBar.classList.add('bg-purple-600');
+            progressBar.classList.remove('bg-green-600');
+            showFeed();
+          }, 1500);
+        } else {
+          alert('Upload failed: ' + (data.error || 'Unknown error'));
+          uploadProgress.classList.add('hidden');
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = 'Upload';
+        }
+      });
+
+      xhr.addEventListener('error', () => {
+        alert('Upload failed');
+        uploadProgress.classList.add('hidden');
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = 'Upload';
+      });
+
+      xhr.send(formData);
+    });
+
+    document.getElementById('newComment').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') postComment();
+    });
+
+    checkAuth();
+  </script>
+</body>
+</html>

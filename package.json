@@ -1,0 +1,22 @@
+{
+  "name": "video-sharing-platform",
+  "version": "1.0.0",
+  "description": "A video sharing platform with random feed, comments, replies, and likes",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.1",
+    "express": "^4.18.2",
+    "express-session": "^1.18.0",
+    "multer": "^1.4.5-lts.1",
+    "passport": "^0.7.0",
+    "passport-google-oauth20": "^2.0.0",
+    "sqlite3": "^5.1.7",
+    "uuid": "^9.0.0"
+  }
+}
